@@ -71,9 +71,15 @@ export async function authMiddleware(req: AuthenticatedRequest, res: Response, n
         message: 'Token telah kedaluwarsa.',
       });
     }
-    return res.status(401).json({
+    if (error.name === 'JsonWebTokenError' || error.name === 'NotBeforeError') {
+      return res.status(401).json({
+        success: false,
+        message: 'Token tidak valid.',
+      });
+    }
+    return res.status(500).json({
       success: false,
-      message: 'Token tidak valid.',
+      message: 'Terjadi kesalahan saat memverifikasi sesi.',
     });
   }
 }
@@ -101,14 +107,20 @@ export async function optionalAuthMiddleware(req: AuthenticatedRequest, res: Res
     }
     return next();
   } catch (e: any) {
-    // Jika client mengirim Bearer token tetapi sudah kedaluwarsa/tidak valid,
-    // JANGAN diam-diam lanjut tanpa req.user (itu menyebabkan data antar mahasiswa bocor/kosong)
-    return res.status(401).json({
+    if (e?.name === 'TokenExpiredError' || e?.name === 'JsonWebTokenError' || e?.name === 'NotBeforeError') {
+      // Jika client mengirim Bearer token tetapi sudah kedaluwarsa/tidak valid,
+      // JANGAN diam-diam lanjut tanpa req.user (itu menyebabkan data antar mahasiswa bocor/kosong)
+      return res.status(401).json({
+        success: false,
+        code: e?.name === 'TokenExpiredError' ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
+        message: e?.name === 'TokenExpiredError'
+          ? 'Sesi telah kedaluwarsa. Silakan login kembali.'
+          : 'Token tidak valid. Silakan login kembali.',
+      });
+    }
+    return res.status(500).json({
       success: false,
-      code: e?.name === 'TokenExpiredError' ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
-      message: e?.name === 'TokenExpiredError'
-        ? 'Sesi telah kedaluwarsa. Silakan login kembali.'
-        : 'Token tidak valid. Silakan login kembali.',
+      message: 'Terjadi kesalahan server saat memverifikasi token.',
     });
   }
 }

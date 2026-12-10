@@ -45,6 +45,27 @@ router.delete(
   pengumpulanTugasController.deleteMyPengumpulan,
 );
 
+// GET /api/tugas/lampiran/:filename - Ambil lampiran tugas berdasarkan nama file
+router.get(
+  '/lampiran/:filename',
+  optionalAuthMiddleware,
+  tugasController.serveLampiranByFilename,
+);
+
+// GET /api/tugas/:id/lampiran/preview - Isi lampiran dosen dalam JSON base64
+router.get(
+  '/:id/lampiran/preview',
+  optionalAuthMiddleware,
+  tugasController.previewLampiranTugas,
+);
+
+// GET /api/tugas/:id/lampiran - Unduh/pratinjau lampiran tugas dari dosen
+router.get(
+  '/:id/lampiran',
+  optionalAuthMiddleware,
+  tugasController.serveLampiranTugas,
+);
+
 // GET /api/tugas/:id - Detail tugas
 router.get(
   '/:id',

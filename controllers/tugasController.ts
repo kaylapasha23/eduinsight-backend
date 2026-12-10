@@ -1,8 +1,127 @@
 import { Request, Response } from 'express';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { prisma } from '../data/database.js';
 import { validateJudulTugas } from '../dtos/tugas.dto.js';
 import { createAndSendNotification } from '../services/fcmService.js';
 import { uploadFileToCloudinary } from '../services/cloudinaryService.js';
+
+const LAMPIRAN_MIME: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.csv': 'text/csv',
+  '.txt': 'text/plain',
+  '.rtf': 'application/rtf',
+  '.zip': 'application/zip',
+  '.rar': 'application/vnd.rar',
+  '.7z': 'application/x-7z-compressed',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.json': 'application/json',
+  '.sql': 'text/plain',
+  '.py': 'text/plain',
+  '.js': 'text/javascript',
+  '.ts': 'text/plain',
+  '.html': 'text/html',
+  '.css': 'text/css',
+};
+
+function getCandidateUploadDirs(): string[] {
+  const dirs = [
+    path.join(process.cwd(), 'uploads', 'tugas'),
+    path.join(os.tmpdir(), 'uploads', 'tugas'),
+  ];
+  return Array.from(new Set(dirs));
+}
+
+function findLocalAttachmentPath(fileNameOrUrl?: string | null, displayName?: string | null): string | null {
+  const dirs = getCandidateUploadDirs();
+
+  // 1. Cek nama file persis dari lampiranUrl (mis. /uploads/tugas/P13_desain_UI-1795606814420-432534.pptx)
+  if (fileNameOrUrl && !/^https?:\/\//i.test(fileNameOrUrl)) {
+    const baseFromUrl = path.basename(fileNameOrUrl.split('?')[0]);
+    for (const dir of dirs) {
+      const candidate = path.join(dir, baseFromUrl);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    }
+  }
+
+  // 2. Cocokkan berdasarkan nama dasar file (mengabaikan suffix timestamp Multer)
+  const targetName = displayName || (fileNameOrUrl ? path.basename(fileNameOrUrl) : '');
+  const baseSub = path.parse(targetName).name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!baseSub) return null;
+
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    const filesOnDisk = fs.readdirSync(dir);
+    const matched = filesOnDisk.find((f) => {
+      const baseDisk = path.parse(f).name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return baseDisk === baseSub || baseDisk.startsWith(baseSub) || baseDisk.includes(baseSub);
+    });
+    if (matched) {
+      return path.join(dir, matched);
+    }
+  }
+  return null;
+}
+
+async function resolveTugasAttachmentBuffer(tugas: {
+  lampiran?: string | null;
+  lampiranNama?: string | null;
+  lampiranUrl?: string | null;
+}): Promise<{ buffer: Buffer; fileName: string; mimeType: string } | null> {
+  const fileName = tugas.lampiranNama || tugas.lampiran || (tugas.lampiranUrl ? path.basename(tugas.lampiranUrl.split('?')[0]) : 'lampiran');
+
+  const localPath = findLocalAttachmentPath(tugas.lampiranUrl, fileName);
+  if (localPath) {
+    const ext = path.extname(localPath).toLowerCase() || path.extname(fileName).toLowerCase();
+    return {
+      buffer: fs.readFileSync(localPath),
+      fileName,
+      mimeType: LAMPIRAN_MIME[ext] || 'application/octet-stream',
+    };
+  }
+
+  if (tugas.lampiranUrl && /^https?:\/\//i.test(tugas.lampiranUrl)) {
+    try {
+      const remote = await fetch(tugas.lampiranUrl);
+      if (remote.ok) {
+        const ext = path.extname(fileName).toLowerCase() || path.extname(tugas.lampiranUrl.split('?')[0]).toLowerCase();
+        const remoteMime = remote.headers.get('content-type');
+        return {
+          buffer: Buffer.from(await remote.arrayBuffer()),
+          fileName,
+          mimeType: LAMPIRAN_MIME[ext] || remoteMime || 'application/octet-stream',
+        };
+      }
+    } catch (_) {}
+  }
+
+  return null;
+}
 
 // Mengambil semua data tugas
 export const getAllTugas = async (req: Request, res: Response): Promise<Response> => {
@@ -85,9 +204,9 @@ export const getAllTugas = async (req: Request, res: Response): Promise<Response
         total_students: totalMahasiswa || 4,
         attachment_name: t.lampiranNama || t.lampiran,
         lampiran_nama: t.lampiranNama || t.lampiran,
-        lampiran_url: t.lampiranUrl,
+        lampiran_url: t.lampiranUrl || ((t.lampiranNama || t.lampiran) ? `/api/tugas/${t.id}/lampiran` : null),
         lampiranNama: t.lampiranNama || t.lampiran,
-        lampiranUrl: t.lampiranUrl,
+        lampiranUrl: t.lampiranUrl || ((t.lampiranNama || t.lampiran) ? `/api/tugas/${t.id}/lampiran` : null),
         lampiran: t.lampiran,
         isGraded,
         is_graded: isGraded,
@@ -187,9 +306,9 @@ export const getTugasById = async (req: Request, res: Response): Promise<Respons
       total_students: totalMahasiswa || 4,
       attachment_name: t.lampiranNama || t.lampiran,
       lampiran_nama: t.lampiranNama || t.lampiran,
-      lampiran_url: t.lampiranUrl,
+      lampiran_url: t.lampiranUrl || ((t.lampiranNama || t.lampiran) ? `/api/tugas/${t.id}/lampiran` : null),
       lampiranNama: t.lampiranNama || t.lampiran,
-      lampiranUrl: t.lampiranUrl,
+      lampiranUrl: t.lampiranUrl || ((t.lampiranNama || t.lampiran) ? `/api/tugas/${t.id}/lampiran` : null),
       lampiran: t.lampiran,
       isGraded,
       is_graded: isGraded,
@@ -387,10 +506,120 @@ export const deleteTugas = async (req: Request, res: Response): Promise<Response
   }
 };
 
+// Mengirim file lampiran dosen langsung (stream dari disk lokal atau proxy Cloudinary agar bebas CORS)
+export const serveLampiranTugas = async (req: Request, res: Response): Promise<any> => {
+  try {
+    const { id } = req.params;
+    const tugas = await prisma.tugas.findUnique({ where: { id: String(id) } });
+    if (!tugas) {
+      return res.status(404).json({ success: false, message: 'Tugas tidak ditemukan' });
+    }
+
+    const resolved = await resolveTugasAttachmentBuffer(tugas);
+    if (resolved) {
+      res.setHeader('Content-Type', resolved.mimeType);
+      res.setHeader(
+        'Content-Disposition',
+        `inline; filename="${encodeURIComponent(resolved.fileName)}"`,
+      );
+      return res.status(200).send(resolved.buffer);
+    }
+
+    if (tugas.lampiranUrl && /^https?:\/\//i.test(tugas.lampiranUrl)) {
+      return res.redirect(tugas.lampiranUrl);
+    }
+
+    return res.status(404).json({
+      success: false,
+      message: 'Berkas lampiran dosen belum tersedia di server',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || err });
+  }
+};
+
+// Mengirim file lampiran dosen berdasarkan nama file (/api/tugas/lampiran/:filename)
+export const serveLampiranByFilename = async (req: Request, res: Response): Promise<any> => {
+  try {
+    const rawName = decodeURIComponent(String(req.params.filename || ''));
+    const localPath = findLocalAttachmentPath(rawName, rawName);
+    if (localPath) {
+      const ext = path.extname(localPath).toLowerCase();
+      res.setHeader('Content-Type', LAMPIRAN_MIME[ext] || 'application/octet-stream');
+      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(rawName)}"`);
+      return res.status(200).send(fs.readFileSync(localPath));
+    }
+
+    const matchedTugas = await prisma.tugas.findFirst({
+      where: {
+        OR: [
+          { lampiranNama: rawName },
+          { lampiran: rawName },
+        ],
+      },
+    });
+    if (matchedTugas) {
+      const resolved = await resolveTugasAttachmentBuffer(matchedTugas);
+      if (resolved) {
+        res.setHeader('Content-Type', resolved.mimeType);
+        res.setHeader(
+          'Content-Disposition',
+          `inline; filename="${encodeURIComponent(resolved.fileName)}"`,
+        );
+        return res.status(200).send(resolved.buffer);
+      }
+      if (matchedTugas.lampiranUrl && /^https?:\/\//i.test(matchedTugas.lampiranUrl)) {
+        return res.redirect(matchedTugas.lampiranUrl);
+      }
+    }
+
+    return res.status(404).json({
+      success: false,
+      message: 'Berkas lampiran tidak ditemukan di server',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || err });
+  }
+};
+
+// Mengirim isi lampiran dosen dalam JSON base64 (kebal CORS / intercept download manager)
+export const previewLampiranTugas = async (req: Request, res: Response): Promise<any> => {
+  try {
+    const { id } = req.params;
+    const tugas = await prisma.tugas.findUnique({ where: { id: String(id) } });
+    if (!tugas) {
+      return res.status(404).json({ success: false, message: 'Tugas tidak ditemukan' });
+    }
+
+    const resolved = await resolveTugasAttachmentBuffer(tugas);
+    if (!resolved) {
+      return res.status(404).json({
+        success: false,
+        message: 'Berkas fisik lampiran tidak ditemukan di server',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        fileName: resolved.fileName,
+        mimeType: resolved.mimeType,
+        size: resolved.buffer.length,
+        base64: resolved.buffer.toString('base64'),
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || err });
+  }
+};
+
 export default {
   getAllTugas,
   getTugasById,
   createTugas,
   updateTugasCategory,
   deleteTugas,
+  serveLampiranTugas,
+  serveLampiranByFilename,
+  previewLampiranTugas,
 };
