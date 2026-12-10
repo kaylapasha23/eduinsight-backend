@@ -8,12 +8,16 @@ export const getEvaluasi = async (req: Request, res: Response): Promise<Response
     const user = (req as any).user;
     const queryStudent = (req.query.studentName || req.query.student_name) as string | undefined;
 
-    // Isolasi per mahasiswa: mahasiswa hanya boleh melihat evaluasi miliknya sendiri
+    // Isolasi per mahasiswa: mahasiswa hanya melihat evaluasinya sendiri; tanpa identitas/role dosen kembalikan kosong agar tidak bocor
     const targetStudentName = queryStudent
       ? String(queryStudent).trim()
       : user?.role === 'mahasiswa'
         ? String(user.name || '').trim()
         : undefined;
+
+    if (!targetStudentName && user?.role !== 'dosen' && user?.role !== 'admin') {
+      return res.status(200).json({ success: true, data: [] });
+    }
 
     const allList = await prisma.evaluasi.findMany({
       orderBy: { createdAt: 'desc' },

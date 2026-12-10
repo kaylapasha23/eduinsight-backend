@@ -85,14 +85,30 @@ export async function optionalAuthMiddleware(req: AuthenticatedRequest, res: Res
   }
   const token = authHeader.split(' ')[1];
   try {
+    const blacklisted = await isTokenBlacklisted(token);
+    if (blacklisted) {
+      return res.status(401).json({
+        success: false,
+        code: 'TOKEN_EXPIRED',
+        message: 'Sesi telah berakhir. Silakan login kembali.',
+      });
+    }
     const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload & { id: any };
     const user = await findUserById(decoded.id);
     if (user) {
       req.user = user;
       req.token = token;
     }
-  } catch (e) {
-    // Ignore invalid token for optional auth
+    return next();
+  } catch (e: any) {
+    // Jika client mengirim Bearer token tetapi sudah kedaluwarsa/tidak valid,
+    // JANGAN diam-diam lanjut tanpa req.user (itu menyebabkan data antar mahasiswa bocor/kosong)
+    return res.status(401).json({
+      success: false,
+      code: e?.name === 'TokenExpiredError' ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
+      message: e?.name === 'TokenExpiredError'
+        ? 'Sesi telah kedaluwarsa. Silakan login kembali.'
+        : 'Token tidak valid. Silakan login kembali.',
+    });
   }
-  return next();
 }

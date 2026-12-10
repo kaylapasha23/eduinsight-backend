@@ -50,9 +50,12 @@ router.get('/', optionalAuthMiddleware, async (req: Request, res: Response) => {
   try {
     const currentUserId = (req as any).user?.id;
 
-    // Ambil dari tabel notifications
+    // Ambil dari tabel notifications:
+    // Jika tidak ada user login, HANYA tampilkan notifikasi broadcast (userId: null) agar notif privat mahasiswa lain tidak bocor
     const dbNotifs = await prisma.notification.findMany({
-      where: currentUserId ? { OR: [{ userId: currentUserId }, { userId: null }] } : {},
+      where: currentUserId
+        ? { OR: [{ userId: currentUserId }, { userId: null }] }
+        : { userId: null },
       orderBy: { createdAt: 'desc' },
       take: 30,
     });
