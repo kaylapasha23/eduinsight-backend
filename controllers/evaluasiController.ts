@@ -66,10 +66,19 @@ export const saveEvaluasi = async (req: Request, res: Response): Promise<Respons
   try {
     const { dateText, lecturerName, messages, lecturerNote } = req.body;
 
+    const now = new Date();
+    const defaultDateText = now.toLocaleDateString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+
     const newEval = await prisma.evaluasi.create({
       data: {
         id: `eval-${Date.now()}`,
-        dateText: dateText || 'Hari ini',
+        dateText: dateText || defaultDateText,
         lecturerName: lecturerName || 'Dosen Pembimbing',
         messages: typeof messages === 'string' ? messages : JSON.stringify(messages || []),
         lecturerNote: lecturerNote || null,
@@ -77,6 +86,7 @@ export const saveEvaluasi = async (req: Request, res: Response): Promise<Respons
         kelasId: req.body.kelasId || 'kelas-ai',
         studentName: req.body.studentName || 'Mahasiswa',
         nilaiAkhir: req.body.nilaiAkhir ? Number(req.body.nilaiAkhir) : 85.0,
+        createdAt: now,
       } as any,
     });
 

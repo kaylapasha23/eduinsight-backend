@@ -29,12 +29,21 @@ export const analyzeStudent = async (req: AuthenticatedRequest, res: Response): 
 
     // ── Susun data untuk disimpan ke tabel evaluasi ───────────────────
     const validKelasId = kelas?.id || class_id;
-    const evalId = `eval-${user.id}-${validKelasId}`;
+    const now = new Date();
+    const formattedDateText = now.toLocaleDateString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
 
     const messages = [
       { text: aiResult.ringkasan_analisis, isPositive: aiResult.status_risiko === 'Aman' },
       { text: aiResult.rekomendasi, isPositive: false },
     ];
+
+    const hasNote = typeof lecturer_note === 'string' && lecturer_note.trim().length > 0;
 
     const dataToSave = {
       kelasId: validKelasId,
@@ -43,26 +52,52 @@ export const analyzeStudent = async (req: AuthenticatedRequest, res: Response): 
       trenKehadiran: `${stats.persentaseKehadiran}%`,
       indikatorRisiko: aiResult.status_risiko,
       insightPerforma: aiResult.ringkasan_analisis,
-      catatanDosen: lecturer_note ?? null,
-      dateText: new Date().toLocaleDateString('id-ID', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      }),
+      catatanDosen: hasNote ? lecturer_note.trim() : null,
+      dateText: formattedDateText,
       lecturerName,
       messages: JSON.stringify(messages),
-      lecturerNote: lecturer_note ?? null,
+      lecturerNote: hasNote ? lecturer_note.trim() : null,
     };
 
-    // ── Upsert ke tabel evaluasi (update jika sudah ada, insert jika baru) ─
-    const saved = await (prisma as any).evaluasi.upsert({
-      where: { id: evalId },
-      update: dataToSave,
-      create: { id: evalId, ...dataToSave },
-    });
+    // ── Simpan sebagai riwayat baru (JANGAN timpa riwayat lama!) ──────
+    // Pengecualian: jika dosen baru saja menjalankan analisis AI (<10 menit lalu)
+    // tanpa catatan lalu langsung menekan "Simpan Catatan", gabungkan catatan ke
+    // riwayat terbaru itu agar tidak dobel dalam 1 sesi yang sama.
+    let saved: any;
+    if (hasNote) {
+      const recentUnnoted = await (prisma as any).evaluasi.findFirst({
+        where: {
+          kelasId: validKelasId,
+          studentName: user.name,
+          createdAt: { gte: new Date(now.getTime() - 10 * 60 * 1000) },
+          OR: [{ lecturerNote: null }, { lecturerNote: '' }],
+        },
+        orderBy: { createdAt: 'desc' },
+      });
 
-    Logger.success(`[Evaluator] Evaluasi berhasil disimpan: ${evalId}`, {
+      if (recentUnnoted) {
+        saved = await (prisma as any).evaluasi.update({
+          where: { id: recentUnnoted.id },
+          data: {
+            ...dataToSave,
+            createdAt: now,
+          },
+        });
+      }
+    }
+
+    if (!saved) {
+      const evalId = `eval-${user.id}-${validKelasId}-${now.getTime()}`;
+      saved = await (prisma as any).evaluasi.create({
+        data: {
+          id: evalId,
+          ...dataToSave,
+          createdAt: now,
+        },
+      });
+    }
+
+    Logger.success(`[Evaluator] Evaluasi berhasil disimpan: ${saved.id}`, {
       status: aiResult.status_risiko,
     });
 
