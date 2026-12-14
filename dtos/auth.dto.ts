@@ -1,11 +1,5 @@
 import { z } from 'zod';
 
-export const RegisterSchema = z.object({
-  email: z.string().email('Format email tidak valid').trim().toLowerCase().nonempty('Email wajib diisi'),
-  password: z.string().min(6, 'Password minimal 6 karakter'),
-  name: z.string().optional(),
-});
-
 export const LoginSchema = z.object({
   email: z.string().nonempty('Email wajib diisi'),
   password: z.string().nonempty('Password wajib diisi'),

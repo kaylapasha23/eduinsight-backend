@@ -35,13 +35,6 @@ function sanitizeUser(user: any): any {
   };
 }
 
-export async function register(req: Request, res: Response): Promise<Response> {
-  return res.status(403).json({
-    success: false,
-    message: 'Registrasi mandiri dinonaktifkan. Silakan hubungi bagian akademik.',
-  });
-}
-
 export async function login(req: Request, res: Response): Promise<Response> {
   try {
     const { email, password } = req.body;
@@ -215,7 +208,6 @@ export async function resetPassword(req: Request, res: Response): Promise<Respon
 }
 
 export default {
-  register,
   login,
   logout,
   getProfile,
